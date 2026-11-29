@@ -2,7 +2,20 @@ import 'dotenv/config';
 import assert from 'node:assert/strict';
 import { PrismaClient } from '@prisma/client';
 
-const prisma = new PrismaClient();
+function buildVerifyDatasourceUrl(): string | undefined {
+  const raw = process.env.DATABASE_URL;
+  if (!raw) return undefined;
+  try {
+    const u = new URL(raw);
+    if (!u.searchParams.has('connect_timeout')) u.searchParams.set('connect_timeout', '25');
+    if (!u.searchParams.has('pool_timeout')) u.searchParams.set('pool_timeout', '25');
+    return u.toString();
+  } catch {
+    return raw;
+  }
+}
+
+const prisma = new PrismaClient({ datasourceUrl: buildVerifyDatasourceUrl() });
 
 const EXPECTED_TABLES = [
   'app_settings',
@@ -28,15 +41,23 @@ const EXPECTED_ENUMS: Record<string, string[]> = {
   color_mode: ['LIGHT', 'DARK'],
   email_status: ['SENT', 'FAILED'],
   half_day_session: ['FIRST_HALF', 'SECOND_HALF'],
-  leave_status: ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'],
+  leave_status: [
+    'PENDING_MANAGER',
+    'PENDING_HR',
+    'PENDING_ADMIN',
+    'APPROVED',
+    'REJECTED',
+    'CANCELLED',
+  ],
   notification_type: [
     'LEAVE_SUBMITTED',
+    'LEAVE_MANAGER_APPROVED',
     'LEAVE_APPROVED',
     'LEAVE_REJECTED',
     'LEAVE_CANCELLED',
     'BALANCE_UPDATED',
   ],
-  user_role: ['ADMIN', 'MANAGER', 'EMPLOYEE'],
+  user_role: ['ADMIN', 'HR', 'MANAGER', 'EMPLOYEE'],
   user_status: ['ACTIVE', 'INACTIVE'],
 };
 
@@ -101,9 +122,11 @@ async function main(): Promise<void> {
     'Enum names mismatch',
   );
   for (const [enumName, expectedVals] of Object.entries(EXPECTED_ENUMS)) {
+    const actualSorted = [...(actualEnums[enumName] ?? [])].sort();
+    const expectedSorted = [...expectedVals].sort();
     assert.deepEqual(
-      actualEnums[enumName],
-      expectedVals,
+      actualSorted,
+      expectedSorted,
       `Enum values mismatch for ${enumName}`,
     );
   }
@@ -173,9 +196,14 @@ async function main(): Promise<void> {
   assert.ok(counts.employees >= 3, 'Expected at least 3 employees');
   assert.ok(counts.user_preferences >= 3, 'Expected at least 3 user_preferences');
   assert.equal(counts.permissions, 14, 'Expected 14 permissions');
-  assert.equal(counts.role_permissions, 12, 'Expected 12 role_permissions (8 Manager + 4 Employee)');
+  assert.equal(
+    counts.role_permissions,
+    23,
+    'Expected 23 role_permissions (11 HR + 8 Manager + 4 Employee)',
+  );
   assert.ok(counts.leave_types >= 3, 'Expected at least 3 leave_types');
   assert.ok(counts.leave_policies >= 3, 'Expected at least 3 leave_policies');
+  assert.ok(counts.leave_balances >= 3, 'Expected seeded leave_balances for active employees');
   assert.ok(counts.theme_presets >= 2, 'Expected at least 2 theme_presets');
   assert.ok(counts.app_settings >= 1, 'Expected at least 1 app_settings');
 

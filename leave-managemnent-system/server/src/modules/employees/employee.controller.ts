@@ -42,9 +42,13 @@ export async function getById(req: Request, res: Response, next: NextFunction): 
 
 export async function update(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
+    if (!req.user) {
+      throw new AppError(401, 'Authentication required');
+    }
     const employee = await employeeService.updateEmployee(
       String(req.params.id),
       req.body as UpdateEmployeeInput,
+      req.user.role,
     );
     sendSuccess(res, 200, 'Employee updated successfully', { employee });
   } catch (err) {
@@ -65,6 +69,7 @@ export async function updateStatus(
       String(req.params.id),
       req.body as UpdateEmployeeStatusInput,
       req.user.id,
+      req.user.role,
     );
     sendSuccess(res, 200, 'Employee status updated successfully', { employee });
   } catch (err) {

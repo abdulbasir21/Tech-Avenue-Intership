@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
+import multer from 'multer';
 import { ZodError } from 'zod';
 import { AppError } from '../utils/AppError';
 import { env } from '../config/env';
@@ -21,6 +22,21 @@ export function errorHandler(
       message: err.message,
       data: err.data ?? null,
       ...(err.code ? { code: err.code } : {}),
+    });
+  }
+
+  if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(400).json({
+        success: false,
+        message: `Document exceeds maximum allowed size of ${env.MAX_DOCUMENT_SIZE_MB} MB`,
+        data: null,
+      });
+    }
+    return res.status(400).json({
+      success: false,
+      message: err.message,
+      data: null,
     });
   }
 

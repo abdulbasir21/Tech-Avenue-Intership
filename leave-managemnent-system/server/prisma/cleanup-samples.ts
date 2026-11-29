@@ -3,7 +3,7 @@ import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
 
-const SAMPLE_USER_EMAILS = ['manager@example.com', 'employee@example.com'];
+const SAMPLE_USER_EMAILS = ['hr@example.com', 'manager@example.com', 'employee@example.com'];
 const SAMPLE_DEPARTMENT_NAMES = ['IT', 'HR', 'Accounts'];
 
 async function main(): Promise<void> {

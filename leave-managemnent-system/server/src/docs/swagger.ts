@@ -26,9 +26,9 @@ const swaggerDefinition = {
   openapi: '3.0.3',
   info: {
     title: 'Leave Management System API',
-    version: '1.0.0',
+    version: '2.0.0',
     description:
-      'User Management API (Auth, Employees, Departments) for the Leave Management System. Every endpoint returns `{ success, message, data }`. Users with `mustChangePassword = true` can only call `GET /api/v1/auth/me` and `POST /api/v1/auth/change-password`; all other authenticated routes return HTTP 403 with `code: "MUST_CHANGE_PASSWORD"`.',
+      'Leave Management System API (Auth, Employees, Departments, Leave Types & Policies, Public Holidays, Leave Balances, 2-Step Leave Request Approval Workflow, and Team Calendar). Every endpoint returns `{ success, message, data }`. Users with `mustChangePassword = true` can only call `GET /api/v1/auth/me` and `POST /api/v1/auth/change-password`; all other authenticated routes return HTTP 403 with `code: "MUST_CHANGE_PASSWORD"`.',
   },
   servers,
   tags: [
@@ -38,12 +38,34 @@ const swaggerDefinition = {
     },
     {
       name: 'Employees',
-      description: 'Employee lifecycle management (requires `employees.manage` permission; ADMIN bypasses)',
+      description:
+        'Employee lifecycle management (requires `employees.manage` permission; HR & ADMIN)',
     },
     {
       name: 'Departments',
       description:
         'Department management (`GET /departments` open to all authenticated users; write/single-get/delete require `employees.manage`)',
+    },
+    {
+      name: 'Leave Types & Policies',
+      description: 'Leave types and yearly/monthly policy configuration (HR / Admin)',
+    },
+    {
+      name: 'Public Holidays',
+      description: 'Organization public holiday calendar management',
+    },
+    {
+      name: 'Leave Balances',
+      description: 'Employee yearly leave balances, initialization, and HR adjustments',
+    },
+    {
+      name: 'Leave Requests',
+      description:
+        'Leave submission (with PDF medical certificate upload to ImageKit), 2-step Manager -> HR approval (or Admin for HR applicants), cancellation, and overlap detection',
+    },
+    {
+      name: 'Team Calendar',
+      description: 'Role-scoped team leave calendar and public holidays',
     },
   ],
   components: {
@@ -58,8 +80,20 @@ const swaggerDefinition = {
     schemas: {
       UserRole: {
         type: 'string',
-        enum: ['ADMIN', 'MANAGER', 'EMPLOYEE'],
+        enum: ['ADMIN', 'HR', 'MANAGER', 'EMPLOYEE'],
         example: 'EMPLOYEE',
+      },
+      LeaveStatus: {
+        type: 'string',
+        enum: [
+          'PENDING_MANAGER',
+          'PENDING_HR',
+          'PENDING_ADMIN',
+          'APPROVED',
+          'REJECTED',
+          'CANCELLED',
+        ],
+        example: 'PENDING_MANAGER',
       },
       UserStatus: {
         type: 'string',
@@ -487,9 +521,21 @@ const candidateRouteFiles = [
   path.resolve(__dirname, '../modules/auth/auth.routes.ts'),
   path.resolve(__dirname, '../modules/employees/employee.routes.ts'),
   path.resolve(__dirname, '../modules/departments/department.routes.ts'),
+  path.resolve(__dirname, '../modules/leave-types/leaveType.routes.ts'),
+  path.resolve(__dirname, '../modules/leave-types/leavePolicy.routes.ts'),
+  path.resolve(__dirname, '../modules/holidays/holiday.routes.ts'),
+  path.resolve(__dirname, '../modules/leave-balances/leaveBalance.routes.ts'),
+  path.resolve(__dirname, '../modules/leave-requests/leaveRequest.routes.ts'),
+  path.resolve(__dirname, '../modules/calendar/calendar.routes.ts'),
   path.resolve(__dirname, '../modules/auth/auth.routes.js'),
   path.resolve(__dirname, '../modules/employees/employee.routes.js'),
   path.resolve(__dirname, '../modules/departments/department.routes.js'),
+  path.resolve(__dirname, '../modules/leave-types/leaveType.routes.js'),
+  path.resolve(__dirname, '../modules/leave-types/leavePolicy.routes.js'),
+  path.resolve(__dirname, '../modules/holidays/holiday.routes.js'),
+  path.resolve(__dirname, '../modules/leave-balances/leaveBalance.routes.js'),
+  path.resolve(__dirname, '../modules/leave-requests/leaveRequest.routes.js'),
+  path.resolve(__dirname, '../modules/calendar/calendar.routes.js'),
 ];
 
 const routeApis = candidateRouteFiles

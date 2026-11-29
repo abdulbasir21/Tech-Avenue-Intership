@@ -10,6 +10,12 @@ import { errorHandler } from './middlewares/errorHandler';
 import authRoutes from './modules/auth/auth.routes';
 import employeeRoutes from './modules/employees/employee.routes';
 import departmentRoutes from './modules/departments/department.routes';
+import leaveTypeRoutes from './modules/leave-types/leaveType.routes';
+import leavePolicyRoutes from './modules/leave-types/leavePolicy.routes';
+import holidayRoutes from './modules/holidays/holiday.routes';
+import leaveBalanceRoutes from './modules/leave-balances/leaveBalance.routes';
+import leaveRequestRoutes from './modules/leave-requests/leaveRequest.routes';
+import calendarRoutes from './modules/calendar/calendar.routes';
 import { AppError } from './utils/AppError';
 import { sendSuccess } from './utils/response';
 
@@ -80,6 +86,12 @@ app.use(
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/employees', employeeRoutes);
 app.use('/api/v1/departments', departmentRoutes);
+app.use('/api/v1/leave-types', leaveTypeRoutes);
+app.use('/api/v1/leave-policies', leavePolicyRoutes);
+app.use('/api/v1/holidays', holidayRoutes);
+app.use('/api/v1/leave-balances', leaveBalanceRoutes);
+app.use('/api/v1/leave-requests', leaveRequestRoutes);
+app.use('/api/v1/calendar', calendarRoutes);
 
 app.use((_req, _res, next) => {
   next(new AppError(404, 'Route not found'));

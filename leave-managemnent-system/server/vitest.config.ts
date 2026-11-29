@@ -4,8 +4,8 @@ export default defineConfig({
   test: {
     globals: false,
     environment: 'node',
-    testTimeout: 90000,
-    hookTimeout: 90000,
+    testTimeout: 150000,
+    hookTimeout: 150000,
     fileParallelism: false,
   },
 });

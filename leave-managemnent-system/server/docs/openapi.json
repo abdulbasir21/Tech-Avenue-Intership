@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Leave Management System API",
-    "version": "1.0.0",
-    "description": "User Management API (Auth, Employees, Departments) for the Leave Management System. Every endpoint returns `{ success, message, data }`. Users with `mustChangePassword = true` can only call `GET /api/v1/auth/me` and `POST /api/v1/auth/change-password`; all other authenticated routes return HTTP 403 with `code: \"MUST_CHANGE_PASSWORD\"`."
+    "version": "2.0.0",
+    "description": "Leave Management System API (Auth, Employees, Departments, Leave Types & Policies, Public Holidays, Leave Balances, 2-Step Leave Request Approval Workflow, and Team Calendar). Every endpoint returns `{ success, message, data }`. Users with `mustChangePassword = true` can only call `GET /api/v1/auth/me` and `POST /api/v1/auth/change-password`; all other authenticated routes return HTTP 403 with `code: \"MUST_CHANGE_PASSWORD\"`."
   },
   "servers": [
     {
@@ -18,11 +18,31 @@
     },
     {
       "name": "Employees",
-      "description": "Employee lifecycle management (requires `employees.manage` permission; ADMIN bypasses)"
+      "description": "Employee lifecycle management (requires `employees.manage` permission; HR & ADMIN)"
     },
     {
       "name": "Departments",
       "description": "Department management (`GET /departments` open to all authenticated users; write/single-get/delete require `employees.manage`)"
+    },
+    {
+      "name": "Leave Types & Policies",
+      "description": "Leave types and yearly/monthly policy configuration (HR / Admin)"
+    },
+    {
+      "name": "Public Holidays",
+      "description": "Organization public holiday calendar management"
+    },
+    {
+      "name": "Leave Balances",
+      "description": "Employee yearly leave balances, initialization, and HR adjustments"
+    },
+    {
+      "name": "Leave Requests",
+      "description": "Leave submission (with PDF medical certificate upload to ImageKit), 2-step Manager -> HR approval (or Admin for HR applicants), cancellation, and overlap detection"
+    },
+    {
+      "name": "Team Calendar",
+      "description": "Role-scoped team leave calendar and public holidays"
     }
   ],
   "components": {
@@ -39,10 +59,23 @@
         "type": "string",
         "enum": [
           "ADMIN",
+          "HR",
           "MANAGER",
           "EMPLOYEE"
         ],
         "example": "EMPLOYEE"
+      },
+      "LeaveStatus": {
+        "type": "string",
+        "enum": [
+          "PENDING_MANAGER",
+          "PENDING_HR",
+          "PENDING_ADMIN",
+          "APPROVED",
+          "REJECTED",
+          "CANCELLED"
+        ],
+        "example": "PENDING_MANAGER"
       },
       "UserStatus": {
         "type": "string",
@@ -2313,6 +2346,1275 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/leave-types": {
+      "get": {
+        "tags": [
+          "Leave Types & Policies"
+        ],
+        "summary": "List all leave types with their policies",
+        "description": "Accessible to any authenticated active user (for leave application dropdowns).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave types fetched successfully"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Leave Types & Policies"
+        ],
+        "summary": "Create a new leave type",
+        "description": "Requires `leave_types.manage` (HR / Admin).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "example": "Maternity"
+                  },
+                  "isPaid": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "isActive": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Leave type created successfully"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "Leave type already exists"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-types/{id}": {
+      "patch": {
+        "tags": [
+          "Leave Types & Policies"
+        ],
+        "summary": "Update a leave type",
+        "description": "Requires `leave_types.manage` (HR / Admin).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "isPaid": {
+                    "type": "boolean"
+                  },
+                  "isActive": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Leave type updated successfully"
+          },
+          "404": {
+            "description": "Leave type not found"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Leave Types & Policies"
+        ],
+        "summary": "Delete an unused leave type",
+        "description": "Requires `leave_types.manage`. Returns 409 if leave requests reference it.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave type deleted successfully"
+          },
+          "409": {
+            "description": "Leave type is referenced by existing leave requests"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-policies": {
+      "get": {
+        "tags": [
+          "Leave Types & Policies"
+        ],
+        "summary": "List leave policies",
+        "description": "Accessible to any authenticated active user.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "leaveTypeId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "isActive",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave policies fetched successfully"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Leave Types & Policies"
+        ],
+        "summary": "Create a leave policy for a leave type",
+        "description": "Sets yearly quota, monthly limit (e.g. 2 for Sick leave), document requirement, and working day flags. Requires `leave_types.manage`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "leaveTypeId",
+                  "yearlyQuota",
+                  "effectiveFrom"
+                ],
+                "properties": {
+                  "leaveTypeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "yearlyQuota": {
+                    "type": "number",
+                    "example": 10
+                  },
+                  "monthlyLimit": {
+                    "type": "number",
+                    "nullable": true,
+                    "example": 2
+                  },
+                  "allowHalfDay": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "requiresDocument": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "excludeWeekends": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "excludePublicHolidays": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "allowNegativeBalance": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "effectiveFrom": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-01-01"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Leave policy created successfully"
+          },
+          "409": {
+            "description": "Duplicate leave policy for that effectiveFrom date"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-policies/{id}": {
+      "patch": {
+        "tags": [
+          "Leave Types & Policies"
+        ],
+        "summary": "Update an existing leave policy",
+        "description": "Updates yearly quota, monthly limit, document rules, or active status. Requires `leave_types.manage`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "yearlyQuota": {
+                    "type": "number"
+                  },
+                  "monthlyLimit": {
+                    "type": "number",
+                    "nullable": true
+                  },
+                  "requiresDocument": {
+                    "type": "boolean"
+                  },
+                  "isActive": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Leave policy updated successfully"
+          },
+          "404": {
+            "description": "Leave policy not found"
+          }
+        }
+      }
+    },
+    "/api/v1/holidays": {
+      "get": {
+        "tags": [
+          "Public Holidays"
+        ],
+        "summary": "List public holidays",
+        "description": "Accessible to any authenticated active user. Optionally filter by year.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "year",
+            "schema": {
+              "type": "integer",
+              "example": 2026
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public holidays fetched successfully"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Public Holidays"
+        ],
+        "summary": "Create a public holiday",
+        "description": "Requires `holidays.manage` (Admin). Public holidays are excluded from working-day leave counts when excludePublicHolidays=true.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "holidayDate",
+                  "name"
+                ],
+                "properties": {
+                  "holidayDate": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-12-25"
+                  },
+                  "name": {
+                    "type": "string",
+                    "example": "Quaid-e-Azam Day"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Public holiday created successfully"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "409": {
+            "description": "A public holiday on that date already exists"
+          }
+        }
+      }
+    },
+    "/api/v1/holidays/{id}": {
+      "patch": {
+        "tags": [
+          "Public Holidays"
+        ],
+        "summary": "Update a public holiday",
+        "description": "Requires `holidays.manage` (Admin).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "holidayDate": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Public holiday updated successfully"
+          },
+          "404": {
+            "description": "Public holiday not found"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Public Holidays"
+        ],
+        "summary": "Delete a public holiday",
+        "description": "Requires `holidays.manage` (Admin).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Public holiday deleted successfully"
+          },
+          "404": {
+            "description": "Public holiday not found"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-balances/me": {
+      "get": {
+        "tags": [
+          "Leave Balances"
+        ],
+        "summary": "Get current employee's leave balances",
+        "description": "Auto-initializes missing current-year balances from active leave policies if needed, and returns allocated, used, and remaining days. Requires `leave.view_own`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "year",
+            "schema": {
+              "type": "integer",
+              "example": 2026
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave balances fetched successfully"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-balances": {
+      "get": {
+        "tags": [
+          "Leave Balances"
+        ],
+        "summary": "List all employee leave balances (HR / Admin)",
+        "description": "Filterable by employeeId, departmentId, leaveTypeId, and year. Requires `balances.manage`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "employeeId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "departmentId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "leaveTypeId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "schema": {
+              "type": "integer",
+              "example": 2026
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave balances fetched successfully"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-balances/init-year": {
+      "post": {
+        "tags": [
+          "Leave Balances"
+        ],
+        "summary": "Initialize yearly leave balances for all active employees",
+        "description": "Creates missing leave balance rows for the given year using active leave policies (full yearly quota, no carry-forward). Requires `balances.manage`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "year"
+                ],
+                "properties": {
+                  "year": {
+                    "type": "integer",
+                    "example": 2027
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Leave balances initialized"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-balances/{id}": {
+      "patch": {
+        "tags": [
+          "Leave Balances"
+        ],
+        "summary": "Adjust an employee's leave balance manually",
+        "description": "Updates allocated and/or used days (>= 0) and notifies the employee via email and in-app notification. Requires `balances.manage`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "allocated": {
+                    "type": "number",
+                    "example": 22
+                  },
+                  "used": {
+                    "type": "number",
+                    "example": 2
+                  },
+                  "reason": {
+                    "type": "string",
+                    "example": "Bonus annual allowance"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Leave balance adjusted successfully"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Leave balance record not found"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-requests": {
+      "post": {
+        "tags": [
+          "Leave Requests"
+        ],
+        "summary": "Apply for leave (supports JSON or multipart/form-data PDF upload)",
+        "description": "Submits a leave request. Supports PDF medical document upload (`document` field, max 5 MB) uploaded to ImageKit. Routes to `PENDING_MANAGER` for employees with a reporting manager, `PENDING_HR` for managers or unassigned employees, and `PENDING_ADMIN` for HR users. Overlaps do not block submission and set `hasOverlapWarning = true`. Requires `leave.apply`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "leaveTypeId",
+                  "startDate",
+                  "endDate"
+                ],
+                "properties": {
+                  "leaveTypeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "startDate": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-08-10"
+                  },
+                  "endDate": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-08-12"
+                  },
+                  "isHalfDay": {
+                    "type": "boolean",
+                    "default": false
+                  },
+                  "halfDaySession": {
+                    "type": "string",
+                    "enum": [
+                      "FIRST_HALF",
+                      "SECOND_HALF"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "document": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "PDF medical document (max 5 MB, required for Sick Leave)"
+                  }
+                }
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "leaveTypeId",
+                  "startDate",
+                  "endDate"
+                ],
+                "properties": {
+                  "leaveTypeId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "startDate": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-08-10"
+                  },
+                  "endDate": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-08-12"
+                  },
+                  "isHalfDay": {
+                    "type": "boolean"
+                  },
+                  "halfDaySession": {
+                    "type": "string",
+                    "enum": [
+                      "FIRST_HALF",
+                      "SECOND_HALF"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Leave request submitted successfully"
+          },
+          "400": {
+            "description": "Validation error, missing PDF, monthly limit exceeded, or insufficient balance"
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Leave Requests"
+        ],
+        "summary": "List all organization leave requests (HR sees all; Admin sees HR requests only)",
+        "description": "HR views all requests across the organization. Admin only sees leave requests submitted by HR users. Requires `leave.view_all`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "$ref": "#/components/schemas/LeaveStatus"
+            }
+          },
+          {
+            "in": "query",
+            "name": "leaveTypeId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "employeeId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "departmentId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All leave requests fetched successfully"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-requests/my": {
+      "get": {
+        "tags": [
+          "Leave Requests"
+        ],
+        "summary": "List current employee's own leave requests",
+        "description": "Filterable by status, leaveTypeId, and year. Requires `leave.view_own`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "$ref": "#/components/schemas/LeaveStatus"
+            }
+          },
+          {
+            "in": "query",
+            "name": "leaveTypeId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave requests fetched successfully"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-requests/team": {
+      "get": {
+        "tags": [
+          "Leave Requests"
+        ],
+        "summary": "List leave requests of direct reports (Manager team queue)",
+        "description": "Returns leave requests submitted by employees whose `reportingManagerId` matches the caller. Requires `leave.view_team`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "$ref": "#/components/schemas/LeaveStatus"
+            }
+          },
+          {
+            "in": "query",
+            "name": "leaveTypeId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "employeeId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer",
+              "default": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Team leave requests fetched successfully"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-requests/{id}": {
+      "get": {
+        "tags": [
+          "Leave Requests"
+        ],
+        "summary": "Get single leave request details with overlap warning list",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave request fetched successfully"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "Leave request not found"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-requests/{id}/manager-review": {
+      "patch": {
+        "tags": [
+          "Leave Requests"
+        ],
+        "summary": "Step 1 approval or rejection by reporting manager",
+        "description": "Moves `PENDING_MANAGER` requests to `PENDING_HR` (on `APPROVE`) or `REJECTED` (on `REJECT`, comment optional). Blocked for `ADMIN` and self-reviews. Requires `leave.approve`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "APPROVE",
+                      "REJECT"
+                    ]
+                  },
+                  "comment": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Leave request reviewed by manager"
+          },
+          "400": {
+            "description": "Invalid workflow state"
+          },
+          "403": {
+            "description": "Forbidden (not reporting manager, self-review, or ADMIN blocked)"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-requests/{id}/hr-review": {
+      "patch": {
+        "tags": [
+          "Leave Requests"
+        ],
+        "summary": "Step 2 final approval or rejection (HR for PENDING_HR, Admin for PENDING_ADMIN HR requests)",
+        "description": "Approves (deducting yearly balance atomically) or rejects (`comment` required). Admin is blocked from reviewing regular `PENDING_HR` or `PENDING_MANAGER` requests, and can only review `PENDING_ADMIN` requests submitted by HR users. Self-review is blocked. Requires `leave.approve`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "APPROVE",
+                      "REJECT"
+                    ]
+                  },
+                  "comment": {
+                    "type": "string",
+                    "description": "Required when action is REJECT"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Leave request finalized"
+          },
+          "400": {
+            "description": "Invalid status, missing rejection reason, or insufficient balance"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/leave-requests/{id}/cancel": {
+      "patch": {
+        "tags": [
+          "Leave Requests"
+        ],
+        "summary": "Cancel own leave request at any stage (including after approval)",
+        "description": "Employee can cancel from `PENDING_MANAGER`, `PENDING_HR`, `PENDING_ADMIN`, or `APPROVED` (even after `startDate` has passed). Cancelling an `APPROVED` request restores the deducted leave balance. Requires `leave.cancel_own`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leave request cancelled successfully"
+          },
+          "400": {
+            "description": "Already cancelled or rejected"
+          },
+          "403": {
+            "description": "Not request owner"
+          }
+        }
+      }
+    },
+    "/api/v1/calendar": {
+      "get": {
+        "tags": [
+          "Team Calendar"
+        ],
+        "summary": "Get team leave calendar and public holidays",
+        "description": "Returns active/pending/approved leave requests and public holidays in the requested date range or month/year. Scoped by role (Employee sees department, Manager sees team + self, HR/Admin see organization). Requires `team.calendar`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "startDate",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "endDate",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "month",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            }
+          },
+          {
+            "in": "query",
+            "name": "year",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "departmentId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Team calendar fetched successfully"
+          },
+          "400": {
+            "description": "Invalid date range"
           }
         }
       }

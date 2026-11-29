@@ -10,6 +10,7 @@ datasource db {
 
 enum UserRole {
   ADMIN
+  HR
   MANAGER
   EMPLOYEE
 
@@ -24,7 +25,9 @@ enum UserStatus {
 }
 
 enum LeaveStatus {
-  PENDING
+  PENDING_MANAGER
+  PENDING_HR
+  PENDING_ADMIN
   APPROVED
   REJECTED
   CANCELLED
@@ -55,6 +58,7 @@ enum EmailStatus {
 
 enum NotificationType {
   LEAVE_SUBMITTED
+  LEAVE_MANAGER_APPROVED
   LEAVE_APPROVED
   LEAVE_REJECTED
   LEAVE_CANCELLED
@@ -139,9 +143,10 @@ model Employee {
   reportingManager Employee?    @relation("EmployeeManager", fields: [reportingManagerId], references: [id], onDelete: SetNull)
   subordinates     Employee[]   @relation("EmployeeManager")
 
-  leaveBalances          LeaveBalance[]
-  leaveRequests          LeaveRequest[] @relation("LeaveApplicant")
-  reviewedLeaveRequests  LeaveRequest[] @relation("LeaveReviewer")
+  leaveBalances                 LeaveBalance[]
+  leaveRequests                 LeaveRequest[] @relation("LeaveApplicant")
+  managerReviewedLeaveRequests  LeaveRequest[] @relation("LeaveManagerReviewer")
+  reviewedLeaveRequests         LeaveRequest[] @relation("LeaveReviewer")
 
   @@index([userId])
   @@index([organizationId])
@@ -224,6 +229,7 @@ model LeavePolicy {
   organizationId        String   @map("organization_id") @db.Uuid
   leaveTypeId           String   @map("leave_type_id") @db.Uuid
   yearlyQuota           Decimal  @map("yearly_quota") @db.Decimal(4, 1)
+  monthlyLimit          Decimal? @map("monthly_limit") @db.Decimal(4, 1)
   allowHalfDay          Boolean  @default(true) @map("allow_half_day")
   requiresDocument      Boolean  @default(false) @map("requires_document")
   excludeWeekends       Boolean  @default(true) @map("exclude_weekends")
@@ -274,25 +280,31 @@ model LeaveRequest {
   halfDaySession HalfDaySession? @map("half_day_session")
   totalDays      Decimal         @map("total_days") @db.Decimal(4, 1)
   reason         String?         @db.Text
-  documentPath   String?         @map("document_path") @db.VarChar(500)
-  status         LeaveStatus     @default(PENDING)
-  reviewedById   String?         @map("reviewed_by") @db.Uuid
-  reviewComment  String?         @map("review_comment") @db.Text
-  reviewedAt     DateTime?       @map("reviewed_at") @db.Timestamptz
-  cancelledAt    DateTime?       @map("cancelled_at") @db.Timestamptz
-  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  documentPath        String?         @map("document_path") @db.VarChar(500)
+  status              LeaveStatus     @default(PENDING_MANAGER)
+  hasOverlapWarning   Boolean         @default(false) @map("has_overlap_warning")
+  managerReviewedById String?         @map("manager_reviewed_by") @db.Uuid
+  managerComment      String?         @map("manager_comment") @db.Text
+  managerReviewedAt   DateTime?       @map("manager_reviewed_at") @db.Timestamptz
+  reviewedById        String?         @map("reviewed_by") @db.Uuid
+  reviewComment       String?         @map("review_comment") @db.Text
+  reviewedAt          DateTime?       @map("reviewed_at") @db.Timestamptz
+  cancelledAt         DateTime?       @map("cancelled_at") @db.Timestamptz
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz
 
-  employee      Employee       @relation("LeaveApplicant", fields: [employeeId], references: [id], onDelete: Cascade)
-  leaveType     LeaveType      @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
-  reviewer      Employee?      @relation("LeaveReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
-  notifications Notification[]
+  employee        Employee       @relation("LeaveApplicant", fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType       LeaveType      @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  managerReviewer Employee?      @relation("LeaveManagerReviewer", fields: [managerReviewedById], references: [id], onDelete: SetNull)
+  reviewer        Employee?      @relation("LeaveReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  notifications   Notification[]
 
   @@index([employeeId])
   @@index([leaveTypeId])
   @@index([employeeId, status])
   @@index([status])
   @@index([startDate, endDate])
+  @@index([managerReviewedById])
   @@index([reviewedById])
   @@map("leave_requests")
 }

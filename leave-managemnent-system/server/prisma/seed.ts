@@ -2,10 +2,24 @@ import 'dotenv/config';
 import bcrypt from 'bcrypt';
 import { ColorMode, PrismaClient, UserRole, UserStatus } from '@prisma/client';
 
-const prisma = new PrismaClient();
+function buildSeedDatasourceUrl(): string | undefined {
+  const raw = process.env.DATABASE_URL;
+  if (!raw) return undefined;
+  try {
+    const u = new URL(raw);
+    if (!u.searchParams.has('connect_timeout')) u.searchParams.set('connect_timeout', '25');
+    if (!u.searchParams.has('pool_timeout')) u.searchParams.set('pool_timeout', '25');
+    return u.toString();
+  } catch {
+    return raw;
+  }
+}
+
+const prisma = new PrismaClient({ datasourceUrl: buildSeedDatasourceUrl() });
 const BCRYPT_COST = 12;
 
 export const SAMPLE_EMAILS = {
+  hr: 'hr@example.com',
   manager: 'manager@example.com',
   employee: 'employee@example.com',
 } as const;
@@ -27,6 +41,20 @@ const PERMISSIONS: Array<{ key: string; module: string; description: string }> =
   { key: 'balances.manage', module: 'balances', description: 'Manage employee leave balances' },
   { key: 'holidays.manage', module: 'holidays', description: 'Manage public holidays' },
   { key: 'settings.manage', module: 'settings', description: 'Manage application and theme settings' },
+];
+
+const HR_PERMISSIONS = [
+  'leave.apply',
+  'leave.view_own',
+  'leave.cancel_own',
+  'leave.approve',
+  'leave.view_all',
+  'team.calendar',
+  'reports.view',
+  'reports.export',
+  'employees.manage',
+  'leave_types.manage',
+  'balances.manage',
 ];
 
 const MANAGER_PERMISSIONS = [
@@ -203,6 +231,53 @@ async function main(): Promise<void> {
     },
   });
 
+  // 4b. Sample HR User + Employee + Preference (safe code generation if EMP-0004.. already used)
+  const hrUser = await prisma.user.upsert({
+    where: { email: SAMPLE_EMAILS.hr },
+    update: {},
+    create: {
+      email: SAMPLE_EMAILS.hr,
+      passwordHash: samplePasswordHash,
+      role: UserRole.HR,
+      status: UserStatus.ACTIVE,
+      mustChangePassword: true,
+    },
+  });
+
+  const existingHrEmployee = await prisma.employee.findUnique({
+    where: { userId: hrUser.id },
+    select: { id: true },
+  });
+  if (!existingHrEmployee) {
+    const allEmpCodes = await prisma.employee.findMany({ select: { employeeCode: true } });
+    let maxNum = 0;
+    for (const row of allEmpCodes) {
+      const m = /^EMP-(\d+)$/i.exec(row.employeeCode);
+      if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
+    }
+    const hrCode = `EMP-${String(maxNum + 1).padStart(4, '0')}`;
+    await prisma.employee.create({
+      data: {
+        userId: hrUser.id,
+        organizationId: organization.id,
+        departmentId: deptMap.get('HR') ?? null,
+        employeeCode: hrCode,
+        name: 'Sample HR',
+        designation: 'HR Manager',
+        joinDate: new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1)),
+      },
+    });
+  }
+
+  await prisma.userPreference.upsert({
+    where: { userId: hrUser.id },
+    update: {},
+    create: {
+      userId: hrUser.id,
+      colorMode: ColorMode.LIGHT,
+    },
+  });
+
   // 5. Permissions & Role Permissions
   const permissionIdByKey = new Map<string, string>();
   for (const perm of PERMISSIONS) {
@@ -215,6 +290,24 @@ async function main(): Promise<void> {
       create: perm,
     });
     permissionIdByKey.set(perm.key, record.id);
+  }
+
+  for (const key of HR_PERMISSIONS) {
+    const permissionId = permissionIdByKey.get(key);
+    if (!permissionId) continue;
+    await prisma.rolePermission.upsert({
+      where: {
+        role_permissionId: {
+          role: UserRole.HR,
+          permissionId,
+        },
+      },
+      update: {},
+      create: {
+        role: UserRole.HR,
+        permissionId,
+      },
+    });
   }
 
   for (const key of MANAGER_PERMISSIONS) {
@@ -254,12 +347,15 @@ async function main(): Promise<void> {
   }
 
   // 6. Leave Types & Leave Policies
-  const effectiveFrom = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
+  const currentYear = new Date().getUTCFullYear();
+  const effectiveFrom = new Date(Date.UTC(currentYear, 0, 1));
   const leaveConfigs = [
-    { name: 'Annual', quota: 20, requiresDocument: false },
-    { name: 'Sick', quota: 10, requiresDocument: true },
-    { name: 'Casual', quota: 8, requiresDocument: false },
+    { name: 'Annual', quota: 20, requiresDocument: false, monthlyLimit: null as number | null },
+    { name: 'Sick', quota: 10, requiresDocument: true, monthlyLimit: 2.0 },
+    { name: 'Casual', quota: 8, requiresDocument: false, monthlyLimit: null as number | null },
   ];
+
+  const activePolicies: Array<{ leaveTypeId: string; yearlyQuota: unknown }> = [];
 
   for (const cfg of leaveConfigs) {
     const leaveType = await prisma.leaveType.upsert({
@@ -272,29 +368,75 @@ async function main(): Promise<void> {
       },
     });
 
-    await prisma.leavePolicy.upsert({
+    const existingPolicy = await prisma.leavePolicy.findUnique({
       where: {
         leaveTypeId_effectiveFrom: {
           leaveTypeId: leaveType.id,
           effectiveFrom,
         },
       },
-      update: {},
-      create: {
-        organizationId: organization.id,
-        leaveTypeId: leaveType.id,
-        yearlyQuota: cfg.quota,
-        allowHalfDay: true,
-        requiresDocument: cfg.requiresDocument,
-        excludeWeekends: true,
-        excludePublicHolidays: true,
-        allowNegativeBalance: false,
-        allowCarryForward: false,
-        leaveYearStartMonth: 1,
-        effectiveFrom,
-        isActive: true,
-      },
     });
+
+    const policy = existingPolicy
+      ? cfg.monthlyLimit !== null && existingPolicy.monthlyLimit === null
+        ? await prisma.leavePolicy.update({
+            where: { id: existingPolicy.id },
+            data: { monthlyLimit: cfg.monthlyLimit },
+          })
+        : existingPolicy
+      : await prisma.leavePolicy.create({
+          data: {
+            organizationId: organization.id,
+            leaveTypeId: leaveType.id,
+            yearlyQuota: cfg.quota,
+            monthlyLimit: cfg.monthlyLimit,
+            allowHalfDay: true,
+            requiresDocument: cfg.requiresDocument,
+            excludeWeekends: true,
+            excludePublicHolidays: true,
+            allowNegativeBalance: false,
+            allowCarryForward: false,
+            leaveYearStartMonth: 1,
+            effectiveFrom,
+            isActive: true,
+          },
+        });
+
+    activePolicies.push({
+      leaveTypeId: leaveType.id,
+      yearlyQuota: policy.yearlyQuota,
+    });
+  }
+
+  // 6b. Initialize current-year Leave Balances for all active employees (idempotent)
+  const activeEmployees = await prisma.employee.findMany({
+    where: {
+      organizationId: organization.id,
+      user: { status: UserStatus.ACTIVE },
+    },
+    select: { id: true },
+  });
+
+  for (const emp of activeEmployees) {
+    for (const pol of activePolicies) {
+      await prisma.leaveBalance.upsert({
+        where: {
+          employeeId_leaveTypeId_year: {
+            employeeId: emp.id,
+            leaveTypeId: pol.leaveTypeId,
+            year: currentYear,
+          },
+        },
+        update: {},
+        create: {
+          employeeId: emp.id,
+          leaveTypeId: pol.leaveTypeId,
+          year: currentYear,
+          allocated: Number(pol.yearlyQuota),
+          used: 0,
+        },
+      });
+    }
   }
 
   // 7. Theme Presets & App Settings
@@ -343,7 +485,9 @@ async function main(): Promise<void> {
   console.log('Database seed completed successfully.');
   console.log(`Organization: ${organization.name}`);
   console.log(`Seeded admin email: ${adminEmail}`);
-  console.log(`Seeded sample accounts: ${SAMPLE_EMAILS.manager}, ${SAMPLE_EMAILS.employee}`);
+  console.log(
+    `Seeded sample accounts: ${SAMPLE_EMAILS.hr}, ${SAMPLE_EMAILS.manager}, ${SAMPLE_EMAILS.employee}`,
+  );
 }
 
 main()

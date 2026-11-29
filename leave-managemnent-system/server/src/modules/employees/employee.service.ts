@@ -2,6 +2,7 @@ import { ColorMode, Prisma, UserRole, UserStatus } from '@prisma/client';
 import { prisma } from '../../config/prisma';
 import { AppError } from '../../utils/AppError';
 import { hashPassword } from '../../utils/password';
+import { ensureEmployeeYearBalances } from '../leave-balances/leaveBalance.service';
 import {
   CreateEmployeeInput,
   ListEmployeesQuery,
@@ -121,8 +122,12 @@ async function validateReportingManager(
     throw new AppError(400, 'Reporting manager must be an ACTIVE employee');
   }
 
-  if (manager.user.role !== UserRole.MANAGER && manager.user.role !== UserRole.ADMIN) {
-    throw new AppError(400, 'Reporting manager must have MANAGER or ADMIN role');
+  if (
+    manager.user.role !== UserRole.MANAGER &&
+    manager.user.role !== UserRole.HR &&
+    manager.user.role !== UserRole.ADMIN
+  ) {
+    throw new AppError(400, 'Reporting manager must have MANAGER, HR, or ADMIN role');
   }
 }
 
@@ -213,6 +218,13 @@ export async function createEmployee(input: CreateEmployeeInput) {
         },
       });
 
+      await ensureEmployeeYearBalances(
+        employee.id,
+        organization.id,
+        new Date().getUTCFullYear(),
+        tx,
+      );
+
       return employee;
     },
     { maxWait: 10000, timeout: 20000 },
@@ -288,7 +300,11 @@ export async function getEmployeeById(id: string) {
   return formatEmployee(employee);
 }
 
-export async function updateEmployee(id: string, input: UpdateEmployeeInput) {
+export async function updateEmployee(
+  id: string,
+  input: UpdateEmployeeInput,
+  actorRole: UserRole = UserRole.ADMIN,
+) {
   const existing = await prisma.employee.findUnique({
     where: { id },
     select: {
@@ -303,6 +319,13 @@ export async function updateEmployee(id: string, input: UpdateEmployeeInput) {
 
   if (!existing) {
     throw new AppError(404, 'Employee not found');
+  }
+
+  if (
+    actorRole !== UserRole.ADMIN &&
+    (existing.user.role === UserRole.ADMIN || input.role === UserRole.ADMIN)
+  ) {
+    throw new AppError(403, 'Only ADMIN can modify an ADMIN account or assign the ADMIN role');
   }
 
   const nextRole = input.role ?? existing.user.role;
@@ -398,17 +421,23 @@ export async function updateEmployeeStatus(
   id: string,
   input: UpdateEmployeeStatusInput,
   actorUserId: string,
+  actorRole: UserRole = UserRole.ADMIN,
 ) {
   const existing = await prisma.employee.findUnique({
     where: { id },
     select: {
       id: true,
       userId: true,
+      user: { select: { role: true } },
     },
   });
 
   if (!existing) {
     throw new AppError(404, 'Employee not found');
+  }
+
+  if (actorRole !== UserRole.ADMIN && existing.user.role === UserRole.ADMIN) {
+    throw new AppError(403, 'Only ADMIN can activate or deactivate an ADMIN account');
   }
 
   if (existing.userId === actorUserId && input.status === UserStatus.INACTIVE) {
